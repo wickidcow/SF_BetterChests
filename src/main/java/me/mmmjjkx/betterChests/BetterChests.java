@@ -41,7 +41,7 @@ public final class BetterChests extends JavaPlugin implements SlimefunAddon {
         }
 
         getLogger().info("BetterChests Albion fork enabled.");
-        getLogger().info("Room for more adventures! | Original BetterChests by mmmjjkx (lijinhong11) | Maintained by wickidcow");
+        getLogger().info("✦ 📦 BetterChests loaded ✦ | Original BetterChests by mmmjjkx (lijinhong11) | Maintained by wickidcow");
     }
 
     @Override
