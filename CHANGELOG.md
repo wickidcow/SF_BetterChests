@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 — maintained startup notice
+
+- Include the maintained startup notice with original author credit.
+- Preserve drawer identities, storage accounting, cargo and existing validation gates.
+
 ## 2.0.8-26.2
 
 - Fixed drawer cargo withdrawals being deleted when no valid Cargo Output Node could accept them.
