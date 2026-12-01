@@ -20,8 +20,9 @@ class StablePaper263ContractTest(unittest.TestCase):
             self.assertIn(f"          - '{version}'", matrix)
         self.assertIn('No stable Paper ${PAPER_VERSION} build returned.', self.source)
 
-    def test_publication_still_requires_manual_exact_tag(self):
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')", self.source)
+    def test_publication_still_requires_explicit_approval_and_runtime(self):
+        self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.4]'))", self.source)
+        self.assertIn("needs: [build, runtime-test]", self.source)
         self.assertIn("run: bash scripts/publish_immutable_release.sh", self.source)
         self.assertNotIn("--clobber", self.source)
 

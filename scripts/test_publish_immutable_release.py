@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline regression tests for immutable manual-only release publication."""
+"""Offline regression tests for immutable explicit release publication."""
 import os
 from pathlib import Path
 import subprocess
@@ -32,8 +32,32 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
             "if [ \"$1\" = release ] && [ \"$2\" = create ]; then\n"
             "  [ \"$GH_CREATE_FAIL\" != 1 ]; exit $?\n"
             "fi\n"
+            "if [ \"$1\" = release ] && [ \"$2\" = download ]; then\n"
+            "  cp \"dist/$OUTPUT_NAME\" \"verified-release/$OUTPUT_NAME\"\n"
+            "  if [ \"$GH_BAD_DOWNLOAD\" = 1 ]; then printf bad > \"verified-release/$OUTPUT_NAME\"; fi\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = api ]; then\n"
+            "  case \"$2\" in\n"
+            "    */git/ref/heads/main) printf '%s\\n' \"$GH_CURRENT_SHA\"; exit 0;;\n"
+            "    */releases/tags/*|*/git/ref/tags/*)\n"
+            "      if [ \"$GH_TAG_EXISTS\" = 1 ]; then exit 0; fi\n"
+            "      printf 'HTTP %s\\n' \"$GH_ABSENCE_STATUS\" >&2; exit 1;;\n"
+            "    --method) [ \"$3\" = POST ]; exit $?;;\n"
+            "  esac\n"
+            "fi\n"
             "exit 93\n"
         )
+        git = fakebin / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            "case \"$1\" in\n"
+            "  rev-parse) printf '%s\\n' \"$GIT_LOCAL_SHA\";;\n"
+            "  log) printf '%s\\n' \"$GIT_MARKER\";;\n"
+            "  *) exit 94;;\n"
+            "esac\n"
+        )
+        git.chmod(0o755)
         gh.chmod(0o755)
         self.call_log = self.workdir / "gh-calls.log"
         self.env = dict(os.environ)
@@ -42,6 +66,12 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
             "GH_CALL_LOG": str(self.call_log),
             "GH_RELEASE_EXISTS": "0",
             "GH_CREATE_FAIL": "0",
+            "GH_BAD_DOWNLOAD": "0",
+            "GH_CURRENT_SHA": "f" * 40,
+            "GH_TAG_EXISTS": "0",
+            "GH_ABSENCE_STATUS": "404",
+            "GIT_LOCAL_SHA": "f" * 40,
+            "GIT_MARKER": "",
             "GITHUB_REPOSITORY": "wickidcow/SF_BetterChests",
             "GITHUB_SHA": "f" * 40,
             "GITHUB_REF": "refs/tags/v1.0.3",
@@ -62,7 +92,8 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
     def test_exact_manual_tag_creates_once_without_upload_or_clobber(self):
         result = self.execute()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(2, len(self.calls()))
+        self.assertEqual(3, len(self.calls()))
+        self.assertIn("release download v1.0.3", self.calls()[2])
         self.assertIn("release view v1.0.3 --repo wickidcow/SF_BetterChests", self.calls()[0])
         created = self.calls()[1]
         self.assertIn("release create v1.0.3 dist/SF_BetterChests1.0.3.jar", created)
@@ -119,12 +150,55 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
         self.assertNotEqual(0, self.execute().returncode)
         self.assertEqual(2, len(self.calls()))
 
-    def test_workflow_calls_the_guard_only_for_manual_version_tags(self):
+    def marker_fixture(self):
+        self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main",
+                        VERSION="1.0.4", OUTPUT_NAME="SF_BetterChests1.0.4.jar",
+                        GIT_MARKER="[release-betterchests-1.0.4]")
+        (self.workdir / "dist" / "SF_BetterChests1.0.3.jar").rename(
+            self.workdir / "dist" / "SF_BetterChests1.0.4.jar")
+
+    def test_exact_marker_creates_tag_and_roundtrips(self):
+        self.marker_fixture()
+        result = self.execute()
+        self.assertEqual(0, result.returncode, result.stderr)
+        calls = self.calls()
+        self.assertEqual(1, sum("api --method POST" in c for c in calls))
+        self.assertEqual(1, sum("release create" in c for c in calls))
+        self.assertIn("release download v1.0.4", calls[-1])
+
+    def test_ordinary_current_version_push_is_refused(self):
+        self.marker_fixture()
+        self.env["GIT_MARKER"] = ""
+        self.assertNotEqual(0, self.execute().returncode)
+        self.assertEqual([], self.calls())
+
+    def test_stale_marker_is_refused(self):
+        self.marker_fixture()
+        self.env["GH_CURRENT_SHA"] = "a" * 40
+        self.assertNotEqual(0, self.execute().returncode)
+        self.assertFalse(any("release create" in c or "api --method POST" in c for c in self.calls()))
+
+    def test_existing_tag_is_refused(self):
+        self.marker_fixture()
+        self.env["GH_TAG_EXISTS"] = "1"
+        self.assertNotEqual(0, self.execute().returncode)
+        self.assertFalse(any("release create" in c or "api --method POST" in c for c in self.calls()))
+
+    def test_non_404_refusal_is_fail_closed(self):
+        self.marker_fixture()
+        self.env["GH_ABSENCE_STATUS"] = "403"
+        self.assertNotEqual(0, self.execute().returncode)
+        self.assertFalse(any("release create" in c or "api --method POST" in c for c in self.calls()))
+
+    def test_download_mismatch_fails(self):
+        self.marker_fixture()
+        self.env["GH_BAD_DOWNLOAD"] = "1"
+        self.assertNotEqual(0, self.execute().returncode)
+
+    def test_workflow_calls_the_guard_only_for_explicit_routes(self):
         text = WORKFLOW.read_text()
-        self.assertIn(
-            "if: github.event_name == 'workflow_dispatch' && "
-            "startsWith(github.ref, 'refs/tags/v')", text
-        )
+        self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.4]'))", text)
+        self.assertIn("needs: [build, runtime-test]", text)
         self.assertIn("run: bash scripts/publish_immutable_release.sh", text)
         self.assertIn("python3 -m unittest discover -s scripts "
                       "-p 'test_publish_immutable_release.py' -v", text)
