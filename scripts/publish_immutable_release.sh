@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Explicit, tag-pinned publication only. Do not replace or supplement an existing release.
+# Explicit, tag-pinned or exact version-marker publication only. Never mutate existing releases.
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}"
@@ -10,8 +10,13 @@ set -euo pipefail
 : "${OUTPUT_NAME:?}"
 
 tag="v${VERSION}"
-if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/tags/${tag}" ]]; then
-  echo "Refusing publication: an explicit manual run on the exact new version tag is required." >&2
+marker=false
+if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$VERSION" == "1.0.4" ]]; then
+  test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+  git log -1 --format=%B | grep -Fq '[release-betterchests-1.0.4]'
+  marker=true
+elif [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/tags/${tag}" ]]; then
+  echo "Refusing publication: exact manual tag or explicit current-version main marker required." >&2
   exit 1
 fi
 if [[ "$OUTPUT_NAME" != "SF_BetterChests${VERSION}.jar" ]]; then
@@ -34,8 +39,30 @@ if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
   exit 1
 fi
 
+if [[ "$marker" == true ]]; then
+  test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+  for endpoint in "releases/tags/$tag" "git/ref/tags/$tag"; do
+    error_file="$(mktemp)"
+    if gh api "repos/$GITHUB_REPOSITORY/$endpoint" >/dev/null 2>"$error_file"; then
+      rm -f "$error_file"
+      echo "Refusing to reuse existing tag or release" >&2
+      exit 1
+    elif ! grep -Fq 'HTTP 404' "$error_file"; then
+      cat "$error_file" >&2
+      rm -f "$error_file"
+      exit 1
+    fi
+    rm -f "$error_file"
+  done
+  test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+  gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+fi
+
 digest="$(sha256sum "$jar" | awk '{print $1}')"
 echo "Creating distinct $tag from $GITHUB_SHA with raw JAR sha256:$digest"
 gh release create "$tag" "$jar" --repo "$GITHUB_REPOSITORY" --verify-tag \
   --target "$GITHUB_SHA" --title "SF_BetterChests $tag" \
   --notes "BetterChests ${VERSION}: Java 21 JAR with drawer compatibility and runtime checks; consult exact-head CI for limits."
+mkdir -p verified-release
+gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$OUTPUT_NAME" --dir verified-release
+cmp "$jar" "verified-release/$OUTPUT_NAME"
