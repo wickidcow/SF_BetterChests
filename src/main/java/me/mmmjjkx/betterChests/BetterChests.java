@@ -41,7 +41,7 @@ public final class BetterChests extends JavaPlugin implements SlimefunAddon {
         }
 
         getLogger().info("BetterChests Albion fork enabled.");
-        getLogger().info("✦ 📦 BetterChests loaded ✦ | Original BetterChests by mmmjjkx (lijinhong11) | Maintained by wickidcow");
+        getLogger().info("✦ 📦 BetterChests loaded ✦ | Original BetterChests by mmmjjkx (lijinhong11) | Maintained by wickidcow | Support: " + getBugTrackerURL());
     }
 
     @Override
@@ -57,7 +57,7 @@ public final class BetterChests extends JavaPlugin implements SlimefunAddon {
 
     @Override
     public String getBugTrackerURL() {
-        return "https://github.com/lijinhong11/SfBetterChests/issues";
+        return "https://github.com/wickidcow/SF_BetterChests/issues";
     }
 
     public LanguageManager getLang() {
