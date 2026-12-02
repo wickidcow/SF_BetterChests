@@ -11,9 +11,9 @@ set -euo pipefail
 
 tag="v${VERSION}"
 marker=false
-if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$VERSION" == "1.0.4" ]]; then
+if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$VERSION" == "1.0.5" ]]; then
   test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-  git log -1 --format=%B | grep -Fq '[release-betterchests-1.0.4]'
+  git log -1 --format=%B | grep -Fq '[release-betterchests-1.0.5]'
   marker=true
 elif [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/tags/${tag}" ]]; then
   echo "Refusing publication: exact manual tag or explicit current-version main marker required." >&2
@@ -62,7 +62,7 @@ digest="$(sha256sum "$jar" | awk '{print $1}')"
 echo "Creating distinct $tag from $GITHUB_SHA with raw JAR sha256:$digest"
 gh release create "$tag" "$jar" --repo "$GITHUB_REPOSITORY" --verify-tag \
   --target "$GITHUB_SHA" --title "SF_BetterChests $tag" \
-  --notes "BetterChests ${VERSION}: Java 21 JAR with drawer compatibility and runtime checks; consult exact-head CI for limits."
+  --notes "BetterChests ${VERSION}: corrects maintained tracker and startup support links; Java 21 JAR with drawer compatibility and runtime checks; consult exact-head CI for limits."
 mkdir -p verified-release
 gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$OUTPUT_NAME" --dir verified-release
 cmp "$jar" "verified-release/$OUTPUT_NAME"
