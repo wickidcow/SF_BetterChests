@@ -198,7 +198,7 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
     def test_workflow_calls_the_guard_only_for_explicit_routes(self):
         text = WORKFLOW.read_text()
         self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.5]'))", text)
-        self.assertIn("needs: [build, runtime-test]", text)
+        self.assertIn("needs: [build, runtime-test, portable-numeric-native]", text)
         self.assertIn("run: bash scripts/publish_immutable_release.sh", text)
         self.assertIn("python3 -m unittest discover -s scripts "
                       "-p 'test_publish_immutable_release.py' -v", text)

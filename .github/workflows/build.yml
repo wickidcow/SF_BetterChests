@@ -58,6 +58,20 @@ jobs:
           test -s "dist/${OUTPUT_NAME}"
           sha256sum "dist/${OUTPUT_NAME}"
           echo "output_name=${OUTPUT_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Package isolated portable numeric test plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p probe-dist
+          printf '%s\n' 'name: BetterChestsPortableNumericProbe' "version: '1.0'" 'main: me.mmmjjkx.betterChests.nativeprobe.PortableNumericProbe' "api-version: '1.21.11'" 'depend: [Slimefun, BetterChests]' > probe-dist/plugin.yml
+          jar --create --file probe-dist/BetterChestsPortableNumericProbe.jar -C target/test-classes me/mmmjjkx/betterChests/nativeprobe/PortableNumericProbe.class -C probe-dist plugin.yml
+      - name: Upload isolated test-only probe
+        uses: actions/upload-artifact@v7
+        with:
+          name: betterchests-portable-numeric-test-probe
+          path: probe-dist/BetterChestsPortableNumericProbe.jar
+          if-no-files-found: error
+
       - name: Verify Paper 26.2 compilation and tests
         run: mvn --batch-mode --update-snapshots -Dpaper.version=26.2.build.129-stable clean verify
       - name: Verify Paper 26.3 compilation and tests
@@ -165,9 +179,85 @@ jobs:
           if grep -Eiq "Unsupported API version|Error occurred while enabling BetterChests|Could not load.*BetterChests|NoClassDefFoundError.*betterChests|NoSuchMethodError.*betterChests" console.log; then exit 1; fi
           grep -q 'BetterChests' console.log
 
+  portable-numeric-native:
+    name: Native portable numeric preparation and restart (Paper 26.3)
+    needs: [build]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.output_name }}
+          path: server/candidate-download
+      - uses: actions/download-artifact@v8
+        with:
+          name: betterchests-portable-numeric-test-probe
+          path: server/probe-download
+      - name: Stage checksum-verified baseline core and Paper launcher
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd server
+          mkdir -p plugins
+          mapfile -t candidate < <(find candidate-download -type f -name '*.jar')
+          mapfile -t probe < <(find probe-download -type f -name '*.jar')
+          test "${#candidate[@]}" -eq 1
+          test "${#probe[@]}" -eq 1
+          cp "${candidate[0]}" plugins/BetterChests.jar
+          cp "${probe[0]}" plugins/BetterChestsPortableNumericProbe.jar
+          unzip -tqq plugins/BetterChests.jar
+          unzip -tqq plugins/BetterChestsPortableNumericProbe.jar
+          gh release download v4.1.82 --repo wickidcow/Slimefun-Legacy --pattern Slimefun-Legacy4.1.82.jar --dir plugins
+          echo 'f77e4ee407881165406a1fd9a9da112dea3f79f32a499bbc4873d0fed0dd9522  plugins/Slimefun-Legacy4.1.82.jar' | sha256sum --check --strict
+          builds=$(curl -fsSL --retry 5 --retry-all-errors -H 'User-Agent: SF_BetterChests-CI (github.com/wickidcow/SF_BetterChests)' 'https://fill.papermc.io/v3/projects/paper/versions/26.3/builds')
+          url=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".url)' <<< "$builds")
+          sha=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".checksums.sha256)' <<< "$builds")
+          [[ "$url" == https://fill-data.papermc.io/* && "$sha" == 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 ]]
+          curl -fsSL --retry 5 --retry-all-errors -o paper.jar "$url"
+          echo "$sha  paper.jar" | sha256sum --check --strict
+          printf '%s\n' "$url" > paper-url.txt
+          sha256sum paper.jar plugins/*.jar > source-hashes.txt
+          printf 'eula=true\n' > eula.txt
+          printf 'server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nview-distance=2\nsimulation-distance=2\nlevel-type=minecraft:flat\ngenerate-structures=false\npause-when-empty-seconds=-1\n' > server.properties
+          mkdir -p plugins/bStats
+          printf 'enabled: false\n' > plugins/bStats/config.yml
+      - name: Two native boots and exact detached item persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd server
+          for phase in first second; do
+            timeout 240 java -Xms256M -Xmx2G -Dterminal.jline=false -Dterminal.ansi=false -Dbetterchests.probe.phase="$phase" -jar paper.jar --nogui > "native-$phase.log" 2>&1
+            grep -q 'Done (' "native-$phase.log"
+            grep -Eq "^PASS $phase checks=[1-9][0-9]*$" "probe-$phase.txt"
+            if grep -Eiq 'Error occurred while enabling (BetterChests|BetterChestsPortableNumericProbe)|NoClassDefFoundError|NoSuchMethodError|Thread failed main thread check|Accessing poi chunk' "native-$phase.log"; then
+              cat "native-$phase.log"
+              exit 1
+            fi
+          done
+      - name: Retain native preparation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: betterchests-portable-native-evidence
+          path: |
+            server/native-*.log
+            server/probe-*.txt
+            server/probe-*.bin
+            server/source-hashes.txt
+            server/paper-url.txt
+          if-no-files-found: warn
+
   release:
     name: Publish canonical raw JAR release asset
-    needs: [build, runtime-test]
+    needs: [build, runtime-test, portable-numeric-native]
     if: >-
       (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
