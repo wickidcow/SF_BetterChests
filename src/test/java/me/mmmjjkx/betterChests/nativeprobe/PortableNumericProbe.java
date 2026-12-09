@@ -17,6 +17,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -49,7 +50,7 @@ public final class PortableNumericProbe extends JavaPlugin {
                     first(inventory);
                     world.save();
                 } else {
-                    for (int slot = 0; slot < 3; slot++) {
+                    for (int slot = 0; slot < 4; slot++) {
                         ItemStack item = Objects.requireNonNull(inventory.getItem(slot));
                         require(Arrays.equals(Files.readAllBytes(Path.of("probe-" + slot + ".bin")),
                                 item.serializeAsBytes()), "exact native chest item " + slot + " after restart");
@@ -88,45 +89,118 @@ public final class PortableNumericProbe extends JavaPlugin {
         Files.write(Path.of("probe-2.bin"), changed.serializeAsBytes());
         refuse(() -> DrawerNumericPreparation.prepare(raw, DRAWER_RESERVE, source, "STEEL_INGOT", 7f, MODEL));
 
-        for (int i = 0; i < 2; i++) {
+        List<Exception> failures = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
             boolean drawer = i == 0;
-            String owner = drawer ? "BC_DRAWER_MAX" : "BC_IE_STORAGE_UNIT_8";
-            NamespacedKey itemKey = new NamespacedKey("betterchests", drawer ? "drawer_portable_item_v2" : "item");
-            NamespacedKey countKey = new NamespacedKey("betterchests", drawer ? "drawer_portable_count_v2" : "stored");
-            ItemStack portable = template(owner);
-            ItemMeta meta = portable.getItemMeta();
-            var pdc = meta.getPersistentDataContainer();
-            pdc.set(itemKey, PersistentDataType.BYTE_ARRAY, source);
-            if (drawer) pdc.set(countKey, PersistentDataType.LONG, DRAWER_RESERVE);
-            else pdc.set(countKey, PersistentDataType.INTEGER, IE_RESERVE);
-            pdc.set(CONTROL, PersistentDataType.LONG, Long.MAX_VALUE);
-            require(portable.setItemMeta(meta), "native portable fixture " + owner);
-            ItemStack nativePortable = ItemStack.deserializeBytes(portable.serializeAsBytes());
-            byte[] before = nativePortable.serializeAsBytes();
-            var result = PortableNumericPreparation.prepare(nativePortable, before, owner, source, "STEEL_INGOT", 0f, MODEL);
-            require(result.count() == DRAWER_RESERVE && Arrays.equals(before, result.before())
-                    && Arrays.equals(before, nativePortable.serializeAsBytes()), "exact portable reserve and source");
-            ItemStack after = ItemStack.deserializeBytes(result.after());
-            var actual = after.getItemMeta().getPersistentDataContainer();
-            byte[] selected = Objects.requireNonNull(actual.get(itemKey, PersistentDataType.BYTE_ARRAY));
-            verifyChild(ItemStack.deserializeBytes(selected));
-            require(Objects.equals(actual.get(CONTROL, PersistentDataType.LONG), Long.MAX_VALUE), "opaque outer PDC");
-            require(drawer ? Objects.equals(actual.get(countKey, PersistentDataType.LONG), DRAWER_RESERVE)
-                    : Objects.equals(actual.get(countKey, PersistentDataType.INTEGER), IE_RESERVE), "typed reserve");
-            refuse(() -> PortableNumericPreparation.prepare(after, before, owner, source, "STEEL_INGOT", 0f, MODEL));
-            refuse(() -> PortableNumericPreparation.prepare(nativePortable, before, owner, source, "STEEL_INGOT", 42f, MODEL));
-            refuse(() -> PortableNumericPreparation.prepare(nativePortable, before, "STEEL_INGOT", source, "STEEL_INGOT", 0f, MODEL));
-            ItemStack malformed = nativePortable.clone();
-            ItemMeta malformedMeta = malformed.getItemMeta();
-            malformedMeta.getPersistentDataContainer().set(countKey, PersistentDataType.STRING, "2000000000");
-            require(malformed.setItemMeta(malformedMeta), "malformed typed count fixture");
-            refuse(() -> PortableNumericPreparation.prepare(malformed, malformed.serializeAsBytes(), owner, source,
-                    "STEEL_INGOT", 0f, MODEL));
-            require(Arrays.equals(before, nativePortable.serializeAsBytes()), "refusal leaves original untouched");
-            var repeated = PortableNumericPreparation.prepare(after, result.after(), owner, selected, "STEEL_INGOT", (float) MODEL, MODEL);
-            require(Arrays.equals(result.after(), repeated.after()), "idempotent portable preparation");
-            inventory.setItem(i, after);
-            Files.write(Path.of("probe-" + i + ".bin"), result.after());
+            boolean realCodec = i == 2;
+            int chestSlot = realCodec ? 3 : i;
+            try {
+                String owner = drawer ? "BC_DRAWER_MAX" : "BC_IE_STORAGE_UNIT_8";
+                NamespacedKey itemKey = new NamespacedKey("betterchests", drawer ? "drawer_portable_item_v2" : "item");
+                NamespacedKey countKey = new NamespacedKey("betterchests", drawer ? "drawer_portable_count_v2" : "stored");
+                ItemStack portable = template(owner);
+                ItemMeta meta = portable.getItemMeta();
+                // Keep the prior raw fixture as an independent gate. Also exercise
+                // the actual IE portable save path with its private display marker.
+                if (realCodec) {
+                    ItemStack display = child.clone();
+                    ItemMeta dm = display.getItemMeta();
+                    dm.getPersistentDataContainer().set(new NamespacedKey("betterchests", "display"), PersistentDataType.BYTE, (byte) 1);
+                    require(display.setItemMeta(dm), "actual IE display marker fixture");
+                    var save = me.mmmjjkx.betterChests.items.chests.ie.IEStorageUnit.class.getDeclaredMethod(
+                        "saveToStack", ItemMeta.class, ItemStack.class, String.class, int.class);
+                    save.setAccessible(true);
+                    meta = (ItemMeta) save.invoke(null, meta, display, "Steel Ingot", IE_RESERVE);
+                } else {
+                    var rawPdc = meta.getPersistentDataContainer();
+                    rawPdc.set(itemKey, PersistentDataType.BYTE_ARRAY, source);
+                    if (drawer) rawPdc.set(countKey, PersistentDataType.LONG, DRAWER_RESERVE);
+                    else rawPdc.set(countKey, PersistentDataType.INTEGER, IE_RESERVE);
+                }
+                var pdc = meta.getPersistentDataContainer();
+                byte[] approvedChild = Objects.requireNonNull(pdc.get(itemKey, PersistentDataType.BYTE_ARRAY));
+                require(realCodec || Arrays.equals(source, approvedChild), "raw fixture exact child bytes");
+                pdc.set(CONTROL, PersistentDataType.LONG, Long.MAX_VALUE);
+                require(portable.setItemMeta(meta), "native portable fixture " + owner + " actualCodec=" + realCodec);
+                captureOuterDecode(portable, owner, chestSlot, itemKey, countKey, drawer);
+                ItemStack nativePortable = ItemStack.deserializeBytes(portable.serializeAsBytes());
+                byte[] before = nativePortable.serializeAsBytes();
+                var result = PortableNumericPreparation.prepare(nativePortable, before, owner, approvedChild, "STEEL_INGOT", 0f, MODEL);
+                require(result.count() == DRAWER_RESERVE && Arrays.equals(before, result.before())
+                        && Arrays.equals(before, nativePortable.serializeAsBytes()), "exact portable reserve and source");
+                ItemStack after = ItemStack.deserializeBytes(result.after());
+                var actual = after.getItemMeta().getPersistentDataContainer();
+                byte[] selected = Objects.requireNonNull(actual.get(itemKey, PersistentDataType.BYTE_ARRAY));
+                ItemStack selectedChild = ItemStack.deserializeBytes(selected);
+                verifyChild(selectedChild);
+                if (realCodec) require(Byte.valueOf((byte) 1).equals(selectedChild.getItemMeta().getPersistentDataContainer()
+                    .get(new NamespacedKey("betterchests", "display"), PersistentDataType.BYTE)), "actual IE display marker retained");
+                require(Objects.equals(actual.get(CONTROL, PersistentDataType.LONG), Long.MAX_VALUE), "opaque outer PDC");
+                require(drawer ? Objects.equals(actual.get(countKey, PersistentDataType.LONG), DRAWER_RESERVE)
+                        : Objects.equals(actual.get(countKey, PersistentDataType.INTEGER), IE_RESERVE), "typed reserve");
+                refuse(() -> PortableNumericPreparation.prepare(after, before, owner, approvedChild, "STEEL_INGOT", 0f, MODEL));
+                refuse(() -> PortableNumericPreparation.prepare(nativePortable, before, owner, approvedChild, "STEEL_INGOT", 42f, MODEL));
+                refuse(() -> PortableNumericPreparation.prepare(nativePortable, before, "STEEL_INGOT", approvedChild, "STEEL_INGOT", 0f, MODEL));
+                ItemStack malformed = nativePortable.clone();
+                ItemMeta malformedMeta = malformed.getItemMeta();
+                malformedMeta.getPersistentDataContainer().set(countKey, PersistentDataType.STRING, "2000000000");
+                require(malformed.setItemMeta(malformedMeta), "malformed typed count fixture");
+                refuse(() -> PortableNumericPreparation.prepare(malformed, malformed.serializeAsBytes(), owner, approvedChild,
+                        "STEEL_INGOT", 0f, MODEL));
+                require(Arrays.equals(before, nativePortable.serializeAsBytes()), "refusal leaves original untouched");
+                var repeated = PortableNumericPreparation.prepare(after, result.after(), owner, selected, "STEEL_INGOT", (float) MODEL, MODEL);
+                require(Arrays.equals(result.after(), repeated.after()), "idempotent portable preparation");
+                inventory.setItem(chestSlot, after);
+                Files.write(Path.of("probe-" + chestSlot + ".bin"), result.after());
+            } catch (Exception failure) {
+                failures.add(failure);
+                getLogger().warning("PORTABLE_CODEC_REFUSAL slot=" + chestSlot + " actualCodec=" + realCodec + ": " + failure);
+            }
+        }
+        if (!failures.isEmpty()) {
+            IllegalStateException combined = new IllegalStateException("Portable codec qualification failed; inspect each retained decode record");
+            failures.forEach(combined::addSuppressed);
+            throw combined;
+        }
+    }
+
+    /** Native NBT evidence for the exact guard; semantic comparisons never authorize a write. */
+    private void captureOuterDecode(ItemStack source, String owner, int fixture, NamespacedKey itemKey,
+                                    NamespacedKey countKey, boolean drawer) throws Exception {
+        List<String> lines = new ArrayList<>();
+        try {
+            ItemStack previous = source;
+            for (int step = 0; step < 3; step++) {
+                byte[] bytes = previous.serializeAsBytes();
+                ItemStack next = ItemStack.deserializeBytes(bytes);
+                byte[] decoded = next.serializeAsBytes();
+                var beforePdc = previous.getItemMeta().getPersistentDataContainer();
+                var afterPdc = next.getItemMeta().getPersistentDataContainer();
+                var resolved = SlimefunItem.getByItem(next);
+                var initial = SlimefunItem.getByItem(previous);
+                lines.add("STEP " + step + " OWNER_BEFORE=" + (initial == null ? "NULL" : initial.getId())
+                    + " OWNER_AFTER=" + (resolved == null ? "NULL" : resolved.getId())
+                    + " REGISTERED_OWNER_MATCH=" + (resolved == SlimefunItem.getById(owner))
+                    + " BYTES_MATCH=" + Arrays.equals(bytes, decoded)
+                    + " TYPE_MATCH=" + (previous.getType() == next.getType())
+                    + " AMOUNT_MATCH=" + (previous.getAmount() == next.getAmount())
+                    + " META_MATCH=" + Objects.equals(previous.getItemMeta(), next.getItemMeta())
+                    + " PDC_MATCH=" + beforePdc.equals(afterPdc)
+                    + " CHILD_MATCH=" + Arrays.equals(beforePdc.get(itemKey, PersistentDataType.BYTE_ARRAY),
+                        afterPdc.get(itemKey, PersistentDataType.BYTE_ARRAY))
+                    + " COUNT_MATCH=" + (drawer
+                        ? Objects.equals(beforePdc.get(countKey, PersistentDataType.LONG), afterPdc.get(countKey, PersistentDataType.LONG))
+                        : Objects.equals(beforePdc.get(countKey, PersistentDataType.INTEGER), afterPdc.get(countKey, PersistentDataType.INTEGER))));
+                lines.add("STEP " + step + " BEFORE " + Base64.getEncoder().encodeToString(bytes));
+                lines.add("STEP " + step + " AFTER " + Base64.getEncoder().encodeToString(decoded));
+                if (!Arrays.equals(bytes, decoded)) {
+                    lines.add("STEP " + step + " BEFORE_MAP " + previous.serialize());
+                    lines.add("STEP " + step + " AFTER_MAP " + next.serialize());
+                }
+                previous = next;
+            }
+        } finally {
+            Files.writeString(Path.of("probe-codec-" + fixture + ".txt"), String.join("\n", lines) + "\n");
         }
     }
 

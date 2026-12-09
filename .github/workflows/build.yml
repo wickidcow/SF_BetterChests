@@ -217,9 +217,9 @@ jobs:
           gh release download v4.1.82 --repo wickidcow/Slimefun-Legacy --pattern Slimefun-Legacy4.1.82.jar --dir plugins
           echo 'f77e4ee407881165406a1fd9a9da112dea3f79f32a499bbc4873d0fed0dd9522  plugins/Slimefun-Legacy4.1.82.jar' | sha256sum --check --strict
           builds=$(curl -fsSL --retry 5 --retry-all-errors -H 'User-Agent: SF_BetterChests-CI (github.com/wickidcow/SF_BetterChests)' 'https://fill.papermc.io/v3/projects/paper/versions/26.3/builds')
-          url=$(jq -er 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".url)' <<< "$builds")
-          sha=$(jq -er 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".checksums.sha256)' <<< "$builds")
-          [[ "$url" == https://fill-data.papermc.io/* && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          url=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".url)' <<< "$builds")
+          sha=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".checksums.sha256)' <<< "$builds")
+          [[ "$url" == https://fill-data.papermc.io/* && "$sha" == 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 ]]
           curl -fsSL --retry 5 --retry-all-errors -o paper.jar "$url"
           echo "$sha  paper.jar" | sha256sum --check --strict
           printf '%s\n' "$url" > paper-url.txt
