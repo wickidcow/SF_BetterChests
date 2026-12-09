@@ -11,6 +11,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Objects;
 
 /**
  * Detached numeric preparation for the two existing BetterChests portable storage
@@ -58,7 +59,7 @@ public final class PortableNumericPreparation {
         NamespacedKey countKey = drawer ? DRAWER_COUNT : IE_COUNT;
 
         ItemStack candidate = ItemStack.deserializeBytes(outer);
-        if (!Arrays.equals(outer, candidate.serializeAsBytes()) || SlimefunItem.getByItem(candidate) != registered) {
+        if (!sameOuter(portable, outer, candidate, drawer, registered)) {
             throw new IllegalStateException("Portable storage failed exact native decode");
         }
         ItemMeta meta = candidate.getItemMeta();
@@ -85,8 +86,7 @@ public final class PortableNumericPreparation {
         if (after.length > MAX_OUTER_BYTES) throw new IllegalStateException("Oversized portable storage after-image");
 
         ItemStack readback = ItemStack.deserializeBytes(after);
-        if (readback.getAmount() != 1 || readback.getType() != portable.getType()
-                || SlimefunItem.getByItem(readback) != registered || !Arrays.equals(after, readback.serializeAsBytes())) {
+        if (!sameOuter(candidate, after, readback, drawer, registered)) {
             throw new IllegalStateException("Portable storage after-image failed native readback");
         }
         ItemMeta inverse = readback.getItemMeta();
@@ -98,11 +98,28 @@ public final class PortableNumericPreparation {
         // Restore the single authorized private payload on a detached item and
         // verify every other field, including unrelated typed PDC and outer model lanes.
         inversePdc.set(itemKey, PersistentDataType.BYTE_ARRAY, child);
-        if (!readback.setItemMeta(inverse) || !Arrays.equals(outer, readback.serializeAsBytes())
+        if (!readback.setItemMeta(inverse) || !sameOuter(portable, outer, readback, drawer, registered)
                 || !Arrays.equals(outer, portable.serializeAsBytes())) {
             throw new IllegalStateException("Portable numeric preparation changed more than its payload");
         }
         return new Prepared(outer, after, count);
+    }
+
+    /**
+     * Exact native bytes remain the fast path. The only fallback is the
+     * observed IE portable PDC compound ordering, independently proven from
+     * actual native streams. Do not use for stale-plan or source admission.
+     */
+    static boolean sameOuter(ItemStack expected, byte[] bytes, ItemStack actual, boolean drawer, SlimefunItem registered) {
+        if (registered == null || SlimefunItem.getByItem(expected) != registered
+                || SlimefunItem.getByItem(actual) != registered || expected.getAmount() != 1
+                || actual.getAmount() != 1 || expected.getType() != actual.getType()) return false;
+        byte[] actualBytes = actual.serializeAsBytes();
+        if (Arrays.equals(bytes, actualBytes)) return true;
+        if (drawer || registered.getClass() != IEStorageUnit.class) return false;
+        return expected.equals(actual) && Objects.equals(expected.getItemMeta(), actual.getItemMeta())
+                && expected.getItemMeta().getPersistentDataContainer().equals(actual.getItemMeta().getPersistentDataContainer())
+                && PortablePdcOrderProof.onlyPortablePdcOrderDiffers(bytes, actualBytes);
     }
 
     private static long readCount(PersistentDataContainer pdc, NamespacedKey key, boolean drawer) {

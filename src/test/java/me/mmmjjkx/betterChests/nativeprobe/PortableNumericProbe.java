@@ -52,8 +52,26 @@ public final class PortableNumericProbe extends JavaPlugin {
                 } else {
                     for (int slot = 0; slot < 4; slot++) {
                         ItemStack item = Objects.requireNonNull(inventory.getItem(slot));
-                        require(Arrays.equals(Files.readAllBytes(Path.of("probe-" + slot + ".bin")),
-                                item.serializeAsBytes()), "exact native chest item " + slot + " after restart");
+                        byte[] expectedBytes = Files.readAllBytes(Path.of("probe-" + slot + ".bin"));
+                        if (slot == 1 || slot == 3) {
+                            ItemStack expected = ItemStack.deserializeBytes(expectedBytes);
+                            var proof = PortableNumericPreparation.class.getDeclaredMethod("sameOuter",
+                                ItemStack.class, byte[].class, ItemStack.class, boolean.class, SlimefunItem.class);
+                            proof.setAccessible(true);
+                            require((boolean) proof.invoke(null, expected, expectedBytes, item, false,
+                                SlimefunItem.getById("BC_IE_STORAGE_UNIT_8")),
+                                "exact typed IE chest item " + slot + " after restart (only proven PDC order permitted)");
+                            var pdc = item.getItemMeta().getPersistentDataContainer();
+                            require(Objects.equals(pdc.get(new NamespacedKey("betterchests", "stored"), PersistentDataType.INTEGER),
+                                IE_RESERVE), "IE reserve conserved at restart");
+                            ItemStack child = ItemStack.deserializeBytes(Objects.requireNonNull(
+                                pdc.get(new NamespacedKey("betterchests", "item"), PersistentDataType.BYTE_ARRAY)));
+                            verifyChild(child);
+                            if (slot == 3) require(Byte.valueOf((byte) 1).equals(child.getItemMeta().getPersistentDataContainer()
+                                .get(new NamespacedKey("betterchests", "display"), PersistentDataType.BYTE)),
+                                "actual IE display marker survives restart");
+                        } else require(Arrays.equals(expectedBytes, item.serializeAsBytes()),
+                            "exact native chest item " + slot + " after restart");
                     }
                 }
                 Files.writeString(Path.of("probe-" + phase + ".txt"), "PASS " + phase + " checks=" + checks + "\n");
@@ -148,8 +166,11 @@ public final class PortableNumericProbe extends JavaPlugin {
                 refuse(() -> PortableNumericPreparation.prepare(malformed, malformed.serializeAsBytes(), owner, approvedChild,
                         "STEEL_INGOT", 0f, MODEL));
                 require(Arrays.equals(before, nativePortable.serializeAsBytes()), "refusal leaves original untouched");
-                var repeated = PortableNumericPreparation.prepare(after, result.after(), owner, selected, "STEEL_INGOT", (float) MODEL, MODEL);
-                require(Arrays.equals(result.after(), repeated.after()), "idempotent portable preparation");
+                // The plan binds to the exact current native bytes, never to
+                // a prior serialization with potentially different map order.
+                byte[] repeatBefore = after.serializeAsBytes();
+                var repeated = PortableNumericPreparation.prepare(after, repeatBefore, owner, selected, "STEEL_INGOT", (float) MODEL, MODEL);
+                require(Arrays.equals(repeatBefore, repeated.after()), "idempotent portable preparation");
                 inventory.setItem(chestSlot, after);
                 Files.write(Path.of("probe-" + chestSlot + ".bin"), result.after());
             } catch (Exception failure) {
