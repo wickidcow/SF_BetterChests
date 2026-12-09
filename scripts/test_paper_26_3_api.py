@@ -20,9 +20,20 @@ class StablePaper263ContractTest(unittest.TestCase):
             self.assertIn(f"          - '{version}'", matrix)
         self.assertIn('No stable Paper ${PAPER_VERSION} build returned.', self.source)
 
+    def test_portable_native_lane_requires_exact_two_boots_and_isolated_probe(self):
+        lane = self.source.split("  portable-numeric-native:\n", 1)[1].split("  release:\n", 1)[0]
+        self.assertIn("needs: [build]", lane)
+        self.assertIn("contents: read", lane)
+        self.assertIn("name: betterchests-portable-numeric-test-probe", lane)
+        self.assertIn("for phase in first second; do", lane)
+        self.assertIn('grep -Eq "^PASS $phase checks=[1-9][0-9]*$"', lane)
+        self.assertIn("sha256sum --check --strict", lane)
+        self.assertIn("server/source-hashes.txt", lane)
+        self.assertNotIn("continue-on-error", lane)
+
     def test_publication_still_requires_explicit_approval_and_runtime(self):
         self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.5]'))", self.source)
-        self.assertIn("needs: [build, runtime-test]", self.source)
+        self.assertIn("needs: [build, runtime-test, portable-numeric-native]", self.source)
         self.assertIn("run: bash scripts/publish_immutable_release.sh", self.source)
         self.assertNotIn("--clobber", self.source)
 
