@@ -16,6 +16,10 @@ import it.unimi.dsi.fastutil.Pair;
 import me.mmmjjkx.betterChests.BCGroups;
 import me.mmmjjkx.betterChests.BetterChests;
 import me.mmmjjkx.betterChests.storage.DrawerData;
+import me.mmmjjkx.betterChests.storage.DrawerCargoAdmission;
+import me.mmmjjkx.betterChests.storage.DrawerNumericPreparation;
+import me.mmmjjkx.betterChests.storage.DrawerNumericRecord;
+import me.mmmjjkx.betterChests.compat.CachedDrawerNumericOwner;
 import me.mmmjjkx.betterChests.storage.DrawerDisplayManager;
 import me.mmmjjkx.betterChests.storage.DrawerStorage;
 import me.mmmjjkx.betterChests.compat.LegacyInventoryBlock;
@@ -524,6 +528,64 @@ public class SimpleDrawer extends SlimefunItem implements NotHopperable, LegacyI
         ItemStack portable = pendingBreakDrop.get();
         pendingBreakDrop.remove();
         return portable;
+    }
+
+    /**
+     * Prepare an actual placed drawer's approved numeric change against its existing
+     * owner lock, cached generation, raw ledger and settled cargo mirror. No publication
+     * or authorization is provided here; a future core caller must revalidate and journal
+     * the same generation under a qualified maintenance/transfer barrier.
+     */
+    public @Nullable DrawerNumericPreparation.Prepared preparePlacedNumeric(
+            Block block, byte[] approvedChild, String childId, Float expectedFirst, int model) {
+        if (!Bukkit.isPrimaryThread() || block == null || SlimefunItem.getById(getId()) != this
+                || getClass() != SimpleDrawer.class) return null;
+        Location location = block.getLocation();
+        var initial = CachedDrawerNumericOwner.read(location, getId());
+        if (initial == null) return null;
+        String key = locationKey(location);
+        // Do not allocate a lock for an unqualified/unloaded location during preview.
+        Object ownerLock = LOCKS.get(key);
+        if (ownerLock == null) return null;
+        synchronized (ownerLock) {
+            var current = CachedDrawerNumericOwner.read(location, getId());
+            if (LOCKS.get(key) != ownerLock || !initial.sameOwner(current)
+                    || CARGO_SYNC.contains(key) || CARGO_REFRESH_PENDING.contains(key)) return null;
+            var raw = DrawerNumericRecord.inspect(current.raw(), capacity);
+            if (raw.status() != DrawerNumericRecord.Status.READY) return null;
+            try {
+                ItemStack stored = ItemStack.deserializeBytes(raw.itemBytes());
+                if (stored.getAmount() != 1 || stored.getType().isAir()) return null;
+                ItemStack input = current.menu().getItemInSlot(CARGO_INPUT_SLOT);
+                ItemStack output = current.menu().getItemInSlot(CARGO_OUTPUT_SLOT);
+                Integer offered = CARGO_OFFERED.get(key);
+                if (!settledNumericCargo(raw, stored, input, output, offered, key)) return null;
+                byte[] outputBefore = output.serializeAsBytes();
+                var prepared = DrawerNumericPreparation.prepare(current.raw(), capacity, approvedChild,
+                        childId, expectedFirst, model);
+                var afterRead = CachedDrawerNumericOwner.read(location, getId());
+                if (LOCKS.get(key) != ownerLock || !current.sameOwner(afterRead)
+                        || !java.util.Objects.equals(offered, CARGO_OFFERED.get(key))) return null;
+                ItemStack outputNow = afterRead.menu().getItemInSlot(CARGO_OUTPUT_SLOT);
+                if (!settledNumericCargo(raw, stored, afterRead.menu().getItemInSlot(CARGO_INPUT_SLOT),
+                        outputNow, offered, key) || !java.util.Arrays.equals(outputBefore, outputNow.serializeAsBytes())) {
+                    return null;
+                }
+                return prepared;
+            } catch (RuntimeException | LinkageError failure) {
+                return null;
+            }
+        }
+    }
+
+    private static boolean settledNumericCargo(DrawerNumericRecord.Snapshot raw, ItemStack stored,
+                                               ItemStack input, ItemStack output, Integer offered, String key) {
+        // AIR is not real stock; an occupied input or unsettled offer defers.
+        if (!isEmptyStack(input) || isEmptyStack(output)) return false;
+        ItemStack unit = MutableItemStacks.copyWithAmount(output, 1);
+        return DrawerCargoAdmission.matches(raw.count(), stored.getMaxStackSize(), false,
+                CARGO_SYNC.contains(key), CARGO_REFRESH_PENDING.contains(key), offered,
+                output.getAmount(), raw.itemBytes(), unit.serializeAsBytes());
     }
 
     public long getCapacity() {
