@@ -186,6 +186,13 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify native fixture settings and completed-console guards
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_portable_native_guard.py' -v
+          python3 -O -m unittest discover -s scripts -p 'test_portable_native_guard.py' -v
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -226,6 +233,7 @@ jobs:
           sha256sum paper.jar plugins/*.jar > source-hashes.txt
           printf 'eula=true\n' > eula.txt
           printf 'server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\nview-distance=2\nsimulation-distance=2\nlevel-type=minecraft:flat\ngenerate-structures=false\npause-when-empty-seconds=-1\n' > server.properties
+          python3 ../scripts/portable_native_guard.py settings >> server.properties
           mkdir -p plugins/bStats
           printf 'enabled: false\n' > plugins/bStats/config.yml
       - name: Two native boots and exact detached item persistence
@@ -234,10 +242,12 @@ jobs:
           set -euo pipefail
           cd server
           for phase in first second; do
+            test ! -e "probe-$phase.txt"
+            test ! -e "native-$phase.log"
             timeout 240 java -Xms256M -Xmx2G -Dterminal.jline=false -Dterminal.ansi=false -Dbetterchests.probe.phase="$phase" -jar paper.jar --nogui > "native-$phase.log" 2>&1
             grep -q 'Done (' "native-$phase.log"
             grep -Eq "^PASS $phase checks=[1-9][0-9]*$" "probe-$phase.txt"
-            if grep -Eiq 'Error occurred while enabling (BetterChests|BetterChestsPortableNumericProbe)|NoClassDefFoundError|NoSuchMethodError|Thread failed main thread check|Accessing poi chunk' "native-$phase.log"; then
+            if ! python3 ../scripts/portable_native_guard.py verify "native-$phase.log" "probe-$phase.txt" "$phase"; then
               cat "native-$phase.log"
               exit 1
             fi
