@@ -180,11 +180,18 @@ jobs:
           grep -q 'BetterChests' console.log
 
   portable-numeric-native:
-    name: Native portable numeric preparation and restart (Paper 26.3)
+    name: Native portable numeric preparation and restart (Paper 26.3 / ${{ matrix.core }})
     needs: [build]
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [published-v82, v84-candidate]
+    env:
+      CORE_CANDIDATE: 19b39b49b2fbef58d71564f379eea253f646ecfc
+      CORE_MODEL_SHA: 5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf
     steps:
       - uses: actions/checkout@v6
         with:
@@ -193,10 +200,35 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_portable_native_guard.py' -v
           python3 -O -m unittest discover -s scripts -p 'test_portable_native_guard.py' -v
+          python3 -m unittest discover -s scripts -p 'test_verify_paired_core.py' -v
+          python3 -O -m unittest discover -s scripts -p 'test_verify_paired_core.py' -v
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
+      - name: Check out exact v84 candidate source (test only)
+        if: matrix.core == 'v84-candidate'
+        uses: actions/checkout@v6
+        with:
+          repository: wickidcow/Slimefun-Legacy
+          ref: ${{ env.CORE_CANDIDATE }}
+          path: .deps/Slimefun-Legacy
+          persist-credentials: false
+      - name: Build and verify isolated candidate core
+        if: matrix.core == 'v84-candidate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .deps/Slimefun-Legacy rev-parse HEAD)" = "$CORE_CANDIDATE"
+          test "$(git -C .deps/Slimefun-Legacy status --porcelain)" = ""
+          export SOURCE_COMMIT="$CORE_CANDIDATE"
+          export SOURCE_DATE_EPOCH="$(git -C .deps/Slimefun-Legacy show -s --format=%ct "$CORE_CANDIDATE")"
+          (cd .deps/Slimefun-Legacy && chmod +x gradlew && ./gradlew clean shadowJar -PprojectVersion=4.1.83 --no-daemon --no-build-cache --no-configuration-cache)
+          mapfile -t core < <(find .deps/Slimefun-Legacy/build/libs -maxdepth 1 -type f -name 'Slimefun-4.1.83.jar')
+          test "${#core[@]}" -eq 1
+          mkdir -p paired-core
+          cp "${core[0]}" paired-core/Slimefun.jar
+          python3 scripts/verify_paired_core.py paired-core/Slimefun.jar "$CORE_CANDIDATE" "$CORE_MODEL_SHA"
       - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build.outputs.output_name }}
@@ -205,10 +237,11 @@ jobs:
         with:
           name: betterchests-portable-numeric-test-probe
           path: server/probe-download
-      - name: Stage checksum-verified baseline core and Paper launcher
+      - name: Stage verified selected core and exact Paper launcher
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CORE_LANE: ${{ matrix.core }}
         run: |
           set -euo pipefail
           cd server
@@ -221,8 +254,20 @@ jobs:
           cp "${probe[0]}" plugins/BetterChestsPortableNumericProbe.jar
           unzip -tqq plugins/BetterChests.jar
           unzip -tqq plugins/BetterChestsPortableNumericProbe.jar
-          gh release download v4.1.82 --repo wickidcow/Slimefun-Legacy --pattern Slimefun-Legacy4.1.82.jar --dir plugins
-          echo 'f77e4ee407881165406a1fd9a9da112dea3f79f32a499bbc4873d0fed0dd9522  plugins/Slimefun-Legacy4.1.82.jar' | sha256sum --check --strict
+          case "$CORE_LANE" in
+            published-v82)
+              gh release download v4.1.82 --repo wickidcow/Slimefun-Legacy --pattern Slimefun-Legacy4.1.82.jar --dir plugins
+              echo 'f77e4ee407881165406a1fd9a9da112dea3f79f32a499bbc4873d0fed0dd9522  plugins/Slimefun-Legacy4.1.82.jar' | sha256sum --check --strict
+              printf 'core_lane=published-v82\n' > source-identity.txt
+              ;;
+            v84-candidate)
+              cp ../paired-core/Slimefun.jar plugins/Slimefun.jar
+              python3 ../scripts/verify_paired_core.py plugins/Slimefun.jar "$CORE_CANDIDATE" "$CORE_MODEL_SHA"
+              printf 'core_lane=v84-candidate\ncore_source=%s\ncore_model_sha256=%s\n' "$CORE_CANDIDATE" "$CORE_MODEL_SHA" > source-identity.txt
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'addon_source=%s\n' "$(git rev-parse HEAD)" >> source-identity.txt
           builds=$(curl -fsSL --retry 5 --retry-all-errors -H 'User-Agent: SF_BetterChests-CI (github.com/wickidcow/SF_BetterChests)' 'https://fill.papermc.io/v3/projects/paper/versions/26.3/builds')
           url=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".url)' <<< "$builds")
           sha=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".checksums.sha256)' <<< "$builds")
@@ -256,12 +301,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: betterchests-portable-native-evidence
+          name: betterchests-portable-native-evidence-${{ matrix.core }}
           path: |
             server/native-*.log
             server/probe-*.txt
             server/probe-*.bin
             server/source-hashes.txt
+            server/source-identity.txt
             server/paper-url.txt
           if-no-files-found: warn
 
