@@ -443,6 +443,75 @@ public class SimpleDrawer extends SlimefunItem implements NotHopperable, LegacyI
         replaceCargoSlot(block, menu, CARGO_INPUT_SLOT, remainder);
     }
 
+    /**
+     * Optional paired Slimefun Doctor bridge. The caller journals the old ledger and mirror first.
+     * A stale offer, in-flight withdrawal or ambiguous inventory always retains its existing owner.
+     */
+    public boolean replaceDoctorTemplate(BlockMenu menu, String expected, String count, String replacement) {
+        if (!Bukkit.isPrimaryThread() || menu == null || !DoctorDrawerTemplate.validCount(count, capacity)) {
+            return false;
+        }
+        Location location = menu.getLocation();
+        if (location == null || !location.isWorldLoaded()
+                || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
+            return false;
+        }
+        Block block = location.getBlock();
+        String key = locationKey(location);
+        synchronized (lock(location)) {
+            if (!ownsDoctorTemplate(block, menu, key, expected, count)) return false;
+            ItemStack before = DoctorDrawerTemplate.decode(expected);
+            ItemStack after = DoctorDrawerTemplate.decode(replacement);
+            if (!DoctorDrawerTemplate.presentationOnly(before, after)) return false;
+            long quantity = Long.parseLong(count);
+            ItemStack offer = createCargoOutput(new DrawerData(before, quantity));
+            ItemStack next = createCargoOutput(new DrawerData(after, quantity));
+            if (offer == null || next == null || offer.getAmount() != next.getAmount()
+                    || !Integer.valueOf(offer.getAmount()).equals(CARGO_OFFERED.get(key))
+                    || !DoctorDrawerTemplate.same(offer, menu.getItemInSlot(CARGO_OUTPUT_SLOT))) return false;
+
+            // Use the addon's guarded cargo setter. A normal replacement is a real withdrawal!
+            if (!ownsDoctorTemplate(block, menu, key, expected, count)) return false;
+            try {
+                SlimefunBlockCompat.setData(block, DrawerStorage.ITEM_KEY, replacement);
+                if (!ownsDoctorTemplate(block, menu, key, replacement, count)
+                        || !DoctorDrawerTemplate.same(offer, menu.getItemInSlot(CARGO_OUTPUT_SLOT))) {
+                    throw new IllegalStateException("Drawer changed while preparing the cargo mirror");
+                }
+                replaceCargoSlot(block, menu, CARGO_OUTPUT_SLOT, next.clone());
+                if (!ownsDoctorTemplate(block, menu, key, replacement, count)
+                        || !DoctorDrawerTemplate.same(next, menu.getItemInSlot(CARGO_OUTPUT_SLOT))) {
+                    throw new IllegalStateException("Could not verify the updated drawer");
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                if (ownsDoctorTemplate(block, menu, key, replacement, count)) {
+                    ItemStack actual = menu.getItemInSlot(CARGO_OUTPUT_SLOT);
+                    if (DoctorDrawerTemplate.same(next, actual)) {
+                        replaceCargoSlot(block, menu, CARGO_OUTPUT_SLOT, offer.clone());
+                    }
+                    if (DoctorDrawerTemplate.same(offer, menu.getItemInSlot(CARGO_OUTPUT_SLOT))
+                            && ownsDoctorTemplate(block, menu, key, replacement, count)) {
+                        SlimefunBlockCompat.setData(block, DrawerStorage.ITEM_KEY, expected);
+                    }
+                }
+                throw failure;
+            }
+            DrawerDisplayManager.update(block, new DrawerData(after, quantity));
+            return true;
+        }
+    }
+
+    private boolean ownsDoctorTemplate(Block block, BlockMenu menu, String key, String encoded, String count) {
+        return !CARGO_SYNC.contains(key) && !CARGO_REFRESH_PENDING.contains(key)
+                && SlimefunBlockCompat.getSlimefunItem(block) == this
+                && SlimefunBlockCompat.getBlockMenu(block) == menu
+                && menu.toInventory().getViewers().isEmpty()
+                && isEmptyStack(menu.getItemInSlot(CARGO_INPUT_SLOT))
+                && "2".equals(SlimefunBlockCompat.getData(block, DrawerStorage.DATA_VERSION_KEY))
+                && count.equals(SlimefunBlockCompat.getData(block, DrawerStorage.COUNT_KEY))
+                && encoded.equals(SlimefunBlockCompat.getData(block, DrawerStorage.ITEM_KEY));
+    }
+
     private void syncCargoOutput(Block block, DirtyChestMenu menu) {
         DrawerData data = DrawerStorage.read(block);
         ItemStack output = createCargoOutput(data);

@@ -49,6 +49,12 @@ Notable maintenance work includes:
 
 See `BUILDING.md`, `docs/MIGRATION.md`, and `docs/VALIDATION.md` for the detailed build, upgrade, and validation notes.
 
+## Slimefun Doctor support
+
+With a matching Slimefun Legacy build, `sf doctor update scan` checks loaded v2 SimpleDrawers. The cargo output represents stock already in the ledger. Doctor counts it once. The scan leaves items untouched.
+
+Back up all server data, stop transfers, close the drawers and review the generated file on a restored server copy. From the local console, `sf doctor update confirm <code> storage` also includes ordinary approved inventory updates. The drawer checks its live menu, exact original template, balance, pending transfers and cargo mirror under its normal lock before replacing presentation data. A changed count or extra item metadata prevents the replacement. Doctor leaves portable drawers, legacy encodings and IE storage caches alone. Restart normally, check the display and compare a test withdrawal with a freshly generated item before resuming play.
+
 ## ⚠️ Upgrade safety
 
 1. Stop the server completely.
