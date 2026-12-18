@@ -126,12 +126,12 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
         self.assertEqual([], self.calls())
 
     def test_manual_other_version_tag_refused(self):
-        self.env["GITHUB_REF"] = "refs/tags/v1.0.5"
+        self.env["GITHUB_REF"] = "refs/tags/v1.0.6"
         self.assertNotEqual(0, self.execute().returncode)
         self.assertEqual([], self.calls())
 
     def test_artifact_version_mismatch_refused(self):
-        self.env["OUTPUT_NAME"] = "SF_BetterChests1.0.5.jar"
+        self.env["OUTPUT_NAME"] = "SF_BetterChests1.0.6.jar"
         self.assertNotEqual(0, self.execute().returncode)
         self.assertEqual([], self.calls())
 
@@ -152,10 +152,10 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
 
     def marker_fixture(self):
         self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main",
-                        VERSION="1.0.5", OUTPUT_NAME="SF_BetterChests1.0.5.jar",
-                        GIT_MARKER="[release-betterchests-1.0.5]")
+                        VERSION="1.0.6", OUTPUT_NAME="SF_BetterChests1.0.6.jar",
+                        GIT_MARKER="[release-betterchests-1.0.6]")
         (self.workdir / "dist" / "SF_BetterChests1.0.3.jar").rename(
-            self.workdir / "dist" / "SF_BetterChests1.0.5.jar")
+            self.workdir / "dist" / "SF_BetterChests1.0.6.jar")
 
     def test_exact_marker_creates_tag_and_roundtrips(self):
         self.marker_fixture()
@@ -164,7 +164,7 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(1, sum("api --method POST" in c for c in calls))
         self.assertEqual(1, sum("release create" in c for c in calls))
-        self.assertIn("release download v1.0.5", calls[-1])
+        self.assertIn("release download v1.0.6", calls[-1])
 
     def test_ordinary_current_version_push_is_refused(self):
         self.marker_fixture()
@@ -197,7 +197,7 @@ class ImmutableReleasePolicyTest(unittest.TestCase):
 
     def test_workflow_calls_the_guard_only_for_explicit_routes(self):
         text = WORKFLOW.read_text()
-        self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.5]'))", text)
+        self.assertIn("    if: >-\n      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')) ||\n      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&\n       contains(github.event.head_commit.message, '[release-betterchests-1.0.6]'))", text)
         self.assertIn("needs: [build, runtime-test]", text)
         self.assertIn("run: bash scripts/publish_immutable_release.sh", text)
         self.assertIn("python3 -m unittest discover -s scripts "
