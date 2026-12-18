@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.6 — Slimefun Doctor drawer updates
+
+- Allow an approved Slimefun Legacy 4.1.85 update to refresh an idle v2 drawer and its cargo mirror under the same lock.
+- Preserve the stock count and reject stale balances, changed item data and pending cargo transfers. No automatic migration runs on startup.
+- Back up all server data first, stop transfers and use a fresh Doctor preview. Keep a single BetterChests JAR installed.
+
 ## 1.0.4 — maintained startup notice
 
 - Include the maintained startup notice with original author credit.
